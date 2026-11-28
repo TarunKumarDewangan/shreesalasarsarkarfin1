@@ -104,8 +104,11 @@ export default function DueInstallmentsPage() {
 
   let lines = all.filter(
     (l) =>
-      ((l.nextDue != null && l.nextDue <= asOf) || toPaise(l.arrears) > 0n) &&
-      (!from || (l.nextDue != null && l.nextDue >= from)) &&
+      // with a "Due from" date: only accounts whose next due falls inside the range (short-paid ones beyond it stay out);
+      // without it: everything due up to the date, plus short-paid accounts
+      (from
+        ? l.nextDue != null && l.nextDue >= from && l.nextDue <= asOf
+        : (l.nextDue != null && l.nextDue <= asOf) || toPaise(l.arrears) > 0n) &&
       l.dueEmis >= min &&
       (type === "all" || l.source === type) &&
       (seized === "include" || (seized === "only" ? l.seized : !l.seized)) &&

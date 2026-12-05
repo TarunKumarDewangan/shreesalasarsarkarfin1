@@ -76,6 +76,56 @@ final class AccountMath
         return $emiPaise > 0 ? max(1, intdiv(2 * $paidPaise + $emiPaise, 2 * $emiPaise)) : 1;
     }
 
+    /** EMIs an old receipt counts for: what an admin set (installments_covered), else round(paid / emi). */
+    public static function legacyIm(object $r, int $emiPaise): int
+    {
+        $set = (int) ($r->installments_covered ?? 0);
+
+        return $set > 0 ? $set : self::imOf(Money::paise($r->paid_amount), $emiPaise);
+    }
+
+    /**
+     * The last 2 receipts of an account, newest first (app_private.receipt_tail): old software receipts come before app
+     * payments. Each: pos (1 = last), src ('old' / 'new'), rid, installment_no, due_date, paid_date.
+     */
+    public static function receiptTail(?int $acct, ?int $loan): array
+    {
+        $rows = [];
+        if ($acct) {
+            $ledger = DB::table('legacy_accounts')->where('id', $acct)->value('ledger');
+            foreach (DB::table('legacy_payments')->where('account_id', $acct)->where('ledger', $ledger)
+                ->get(['id', 'installment_no', 'due_date', 'paid_date']) as $r) {
+                $rows[] = ['k' => 0, 'src' => 'old', 'rid' => (int) $r->id, 'installment_no' => (int) $r->installment_no, 'due_date' => $r->due_date, 'paid_date' => $r->paid_date];
+            }
+        }
+        foreach (DB::table('payments')->where($acct ? 'legacy_account_id' : 'loan_id', $acct ?: $loan)
+            ->get(['id', 'installment_no', 'due_date', 'paid_date']) as $r) {
+            $rows[] = ['k' => 1, 'src' => 'new', 'rid' => (int) $r->id, 'installment_no' => (int) $r->installment_no, 'due_date' => $r->due_date, 'paid_date' => $r->paid_date];
+        }
+        usort($rows, fn ($a, $b) => [$b['k'], $b['installment_no'], $b['rid']] <=> [$a['k'], $a['installment_no'], $a['rid']]);
+        $out = [];
+        foreach (array_slice($rows, 0, 2) as $i => $r) {
+            unset($r['k']);
+            $out[] = ['pos' => $i + 1] + $r;
+        }
+
+        return $out;
+    }
+
+    /** May EMIs covered change on this receipt (app_private.check_im_change)? 1 = last, 2 = second-last; else RpcError. */
+    public static function checkImChange(?int $acct, ?int $loan, string $src, int $id): int
+    {
+        if (self::activeReschedule($acct, $loan)) {
+            throw \App\Rpc\RpcError::bad('this account is rescheduled: EMIs covered cannot be changed (change the schedule instead)');
+        }
+        foreach (self::receiptTail($acct, $loan) as $t) {
+            if ($t['src'] === $src && $t['rid'] === $id) {
+                return $t['pos'];
+            }
+        }
+        throw \App\Rpc\RpcError::bad('EMIs covered can be changed only on the last 2 receipts of an account');
+    }
+
     public static function addMonths(string $date, int $months): string
     {
         return CarbonImmutable::parse($date)->addMonthsNoOverflow($months)->toDateString();
@@ -123,9 +173,8 @@ final class AccountMath
             $start = $a->agreement_date;
             $rows = [];
             foreach (DB::table('legacy_payments')->where('account_id', $acct)->where('ledger', 'pending')
-                ->get(['installment_no', 'paid_amount', 'due_date']) as $r) {
-                $p = Money::paise($r->paid_amount);
-                $rows[] = ['n' => $r->installment_no, 'amt' => $p, 'im' => self::imOf($p, $emi), 'due' => $r->due_date];
+                ->get(['installment_no', 'paid_amount', 'due_date', 'installments_covered']) as $r) {
+                $rows[] = ['n' => $r->installment_no, 'amt' => Money::paise($r->paid_amount), 'im' => self::legacyIm($r, $emi), 'due' => $r->due_date];
             }
             foreach (DB::table('payments')->where('legacy_account_id', $acct)->get(['installment_no', 'paid_amount', 'installments_covered', 'due_date']) as $r) {
                 $rows[] = ['n' => $r->installment_no, 'amt' => Money::paise($r->paid_amount), 'im' => (int) $r->installments_covered, 'due' => $r->due_date];
@@ -207,7 +256,7 @@ final class AccountMath
                 $p = Money::paise($r->paid_amount);
                 $paid += $p;
                 $n = max($n, (int) $r->installment_no);
-                $used += self::imOf($p, $emi);
+                $used += self::legacyIm($r, $emi);
                 if ($rs && $r->paid_date !== null && $r->paid_date >= $rs->entry_date) {
                     $after += $p;
                 }
@@ -215,7 +264,7 @@ final class AccountMath
             $last = $lps->filter(fn ($r) => $r->due_date !== null)->sortByDesc('installment_no')->first();
             if ($last) {
                 $lastDue = $last->due_date;
-                $lastIm = self::imOf(Money::paise($last->paid_amount), $emi);
+                $lastIm = self::legacyIm($last, $emi);
             }
         } else {
             $l = DB::table('loans')->where('id', $loan)->first();

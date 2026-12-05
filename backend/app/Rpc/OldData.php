@@ -164,8 +164,31 @@ class OldData
             throw RpcError::bad("receipt no. $rno is already used in this book");
         }
 
+        // EMIs covered: sent only when it is to change; the last 2 receipts of the account only
+        $imText = trim((string) ($p['installments_covered'] ?? ''));
+        $im = null;
+        $pos = null;
+        if ($imText !== '') {
+            if (! preg_match('/^\d{1,2}$/', $imText) || (int) $imText < 1 || (int) $imText > 60) {
+                throw RpcError::bad('EMIs covered must be 1 to 60');
+            }
+            $im = (int) $imText;
+            if ($o->installments_covered !== null && (int) $o->installments_covered === $im) {
+                $im = null;
+            }
+        }
+        if ($im !== null) {
+            if ($o->account_id === null) {
+                throw RpcError::bad('this receipt is not linked to an account');
+            }
+            if ($o->due_date === null) {
+                throw RpcError::bad('this receipt has no due date, so EMIs covered cannot be set');
+            }
+            $pos = AccountMath::checkImChange((int) $o->account_id, null, 'old', $id);
+        }
+
         $new = ['paid_amount' => Money::dec($amount), 'paid_date' => $date, 'payment_mode' => $mode, 'receipt_no' => $rno,
-            'cheque_no' => self::blank($p['cheque_no'] ?? null)];
+            'cheque_no' => self::blank($p['cheque_no'] ?? null)] + ($im !== null ? ['installments_covered' => $im] : []);
         $d = Fixes::diff((array) $o, $new, array_keys($new), ['paid_amount']);
         if (! $d) {
             throw RpcError::bad('nothing was changed');
@@ -174,15 +197,34 @@ class OldData
             'delay_days' => $o->due_date !== null ? AccountMath::days($o->due_date, $date) : $o->delay_days,
             'edited_in_app' => true,
         ]);
+        // second-last receipt: the last one (an old receipt) moves to this due date + EMIs x interval; an app payment
+        // after it moves in refresh (reflow)
+        $moved = null;
+        if ($pos === 2) {
+            $last = AccountMath::receiptTail((int) $o->account_id, null)[0] ?? null;
+            if ($last && $last['src'] === 'old') {
+                $iv = max((int) (DB::table('legacy_accounts')->where('id', $o->account_id)->value('interval_months') ?? 1), 1);
+                $newDue = AccountMath::addMonths($o->due_date, $im * $iv);
+                if ($last['due_date'] !== $newDue) {
+                    DB::table('legacy_payments')->where('id', $last['rid'])->update([
+                        'due_date' => $newDue,
+                        'delay_days' => $last['paid_date'] !== null ? AccountMath::days($newDue, $last['paid_date']) : DB::raw('delay_days'),
+                        'edited_in_app' => true,
+                    ]);
+                    $moved = ['installment_no' => $last['installment_no'], 'due_date' => ['old' => $last['due_date'], 'new' => $newDue]];
+                }
+            }
+        }
         if ($o->account_id !== null) {
             self::refresh((int) $o->account_id);
         }
 
         $ref = Audit::acctRef($o->account_id === null ? null : (int) $o->account_id, null);
         Audit::log('old_receipt_edited', $ref['subject'], ['source' => 'old', 'ref_id' => (int) $o->sno],
-            ['reason' => $reason, 'installment_no' => (int) $o->installment_no, 'receipt_no' => $o->receipt_no === null ? null : (int) $o->receipt_no, 'changes' => $d]);
+            ['reason' => $reason, 'installment_no' => (int) $o->installment_no, 'receipt_no' => $o->receipt_no === null ? null : (int) $o->receipt_no, 'changes' => $d]
+                + ($moved !== null ? ['next_receipt_moved' => $moved] : []));
 
-        return ['id' => $id, 'owed' => $o->account_id === null ? null : AccountMath::owed((int) $o->account_id, null) / 100];
+        return ['id' => $id, 'owed' => $o->account_id === null ? null : AccountMath::owed((int) $o->account_id, null) / 100, 'next_receipt_moved' => $moved];
     }
 
     /** public.admin_cancel_legacy_payment(p_id, p_reason) */

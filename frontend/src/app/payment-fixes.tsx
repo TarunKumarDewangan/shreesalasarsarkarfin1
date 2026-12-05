@@ -21,8 +21,8 @@ export function PaymentFixes({ payments, path, onChanged }: { payments: NewPayme
       <div className="border-b border-amber-100 px-4 py-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-amber-800">Fix payments taken in this app (admin)</h2>
         <p className="text-xs text-slate-500">
-          Change a wrong amount, date, mode or receipt no., or cancel a payment entered by mistake. A reason is required and saved in
-          the activity log. Later payments on this account are recalculated.
+          Change a wrong amount, date, mode or receipt no., or cancel a payment entered by mistake. EMIs covered can change on the
+          last 2 receipts only. A reason is required and saved in the activity log. Later payments on this account are recalculated.
         </p>
       </div>
       {done && (
@@ -31,7 +31,7 @@ export function PaymentFixes({ payments, path, onChanged }: { payments: NewPayme
         </p>
       )}
       <ul className="divide-y divide-slate-100">
-        {sorted.map((p) => (
+        {sorted.map((p, i) => (
           <li key={p.id} className="px-4 py-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="num min-w-0 flex-1 text-sm">
@@ -65,6 +65,7 @@ export function PaymentFixes({ payments, path, onChanged }: { payments: NewPayme
               <EditForm
                 p={p}
                 path={path}
+                canChangeIm={i >= sorted.length - 2}
                 onDone={(m) => {
                   setOpen(null);
                   setDone(m);
@@ -92,7 +93,8 @@ export function PaymentFixes({ payments, path, onChanged }: { payments: NewPayme
 
 type Part = { mode: (typeof PAYMENT_MODES)[number]; amount: string; bank_name: string; reference_no: string };
 
-function EditForm({ p, path, onDone }: { p: NewPaymentRecord; path: string; onDone: (m: string) => void }) {
+/** canChangeIm: one of the last 2 receipts of the account (app payments always come after the old software's receipts). */
+function EditForm({ p, path, canChangeIm, onDone }: { p: NewPaymentRecord; path: string; canChangeIm: boolean; onDone: (m: string) => void }) {
   const router = useRouter();
   const [f, setF] = useState<PaymentFixInput>({
     paid_amount: String(Number(p.paid_amount)),
@@ -176,14 +178,22 @@ function EditForm({ p, path, onDone }: { p: NewPaymentRecord; path: string; onDo
             <input className={input} value={f.bank_name} onChange={(e) => set("bank_name", e.target.value)} />
           </L>
         )}
-        <L label="EMIs covered" error={err("installments_covered")}>
-          <input
-            className={input}
-            inputMode="numeric"
-            value={f.installments_covered}
-            onChange={(e) => set("installments_covered", e.target.value.replace(/\D/g, ""))}
-          />
-        </L>
+        {canChangeIm ? (
+          <L label="EMIs covered" error={err("installments_covered")}>
+            <input
+              className={input}
+              inputMode="numeric"
+              value={f.installments_covered}
+              onChange={(e) => set("installments_covered", e.target.value.replace(/\D/g, ""))}
+            />
+          </L>
+        ) : (
+          <div className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">EMIs covered</span>
+            <p className="num flex h-11 items-center text-base">{f.installments_covered}</p>
+            <span className="block text-xs text-slate-500">Only the last 2 receipts can change this.</span>
+          </div>
+        )}
         {/* charges on the same receipt (not in the balance) */}
         <L label={`OD (₹)${p.od_days ? ` · ${p.od_days} days late` : ""}`} error={err("od_amount")}>
           <input className={input} inputMode="decimal" value={f.od_amount} onChange={(e) => set("od_amount", e.target.value.replace(/[^\d.]/g, ""))} />

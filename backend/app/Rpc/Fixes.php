@@ -127,6 +127,9 @@ class Fixes
         if ($im < 1 || $im > 360) {
             throw RpcError::bad('EMIs covered must be 1 or more');
         }
+        if ($im !== (int) $o->installments_covered) {
+            AccountMath::checkImChange($o->legacy_account_id === null ? null : (int) $o->legacy_account_id, $o->loan_id === null ? null : (int) $o->loan_id, 'new', (int) $o->id);
+        }
         if ($rno !== (int) $o->receipt_no) {
             if (DB::table('pending_payments')->where('series_id', $o->series_id)->where('receipt_no', $rno)->exists()) {
                 throw RpcError::bad("receipt no. $rno is already used by a payment waiting for approval");

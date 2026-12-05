@@ -127,6 +127,12 @@ function AccountView({ d }: { d: AccountResponse }) {
     reschedule: adj.reschedule,
   });
   const fee = suggestLateFee(schedule, todayIST(), BUSINESS.lateFeePerDay);
+  // admin fixes: EMIs each old receipt covers, and whether it is one of the last 2 receipts (EMIs covered may change)
+  const imOf = new Map(schedule.flatMap((r) => (r.kind === "receipt" ? [[r.payment, r.im] as const] : [])));
+  const tail = new Set(payments.slice(-2));
+  const oldReceipts = all
+    .filter((p) => p.ledger === a.ledger)
+    .map((p) => ({ ...p, im: imOf.get(p) ?? null, canChangeIm: isPending && !adj.reschedule && tail.has(p) }));
 
   return (
     <div className="space-y-4">
@@ -292,7 +298,7 @@ function AccountView({ d }: { d: AccountResponse }) {
 
       {can(staff, "fix_entries") && <PaymentFixes payments={a.payments} path={`/accounts/${a.sno}`} />}
 
-      {staff?.role === "admin" && <OldReceiptFixes receipts={all.filter((p) => p.ledger === a.ledger)} sno={a.sno} />}
+      {staff?.role === "admin" && <OldReceiptFixes receipts={oldReceipts} sno={a.sno} emi={a.emi_amount} />}
 
       {otherFile.length > 0 && (
         <section className="rounded-xl bg-white ring-1 ring-amber-200">

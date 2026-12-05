@@ -108,6 +108,8 @@ export const oldReceiptSchema = z.object({
   payment_mode: z.string().trim().min(1, { error: "Choose the mode" }).max(20, { error: "Too long" }),
   receipt_no: z.string().trim().regex(/^\d{0,12}$/, { error: "Digits only" }),
   cheque_no: text(40),
+  // EMIs covered: sent only when it changes (last 2 receipts of the account; the database checks again)
+  installments_covered: z.string().trim().regex(/^\d{0,2}$/, { error: "1 to 60" }).refine((v) => v === "" || (Number(v) >= 1 && Number(v) <= 60), { error: "1 to 60" }).optional(),
 });
 export type OldReceiptInput = z.input<typeof oldReceiptSchema>;
 

@@ -17,13 +17,18 @@ export type OldReceipt = {
   cheque_no: string | null;
   receipt_no: number | null;
   receipt_book: string | null;
+  due_date?: string | null;
+  /** EMIs this receipt covers in the ledger (stored, or worked out from the dates / amount) */
+  im?: number | null;
+  /** one of the last 2 receipts of the account (and not rescheduled): EMIs covered may change */
+  canChangeIm?: boolean;
 };
 
 const input =
   "h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-base outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20";
 
 /** Admin only: the receipts from the old software on one account, each with Edit and Cancel. */
-export function OldReceiptFixes({ receipts, sno, onChanged }: { receipts: OldReceipt[]; sno: number; onChanged?: () => void }) {
+export function OldReceiptFixes({ receipts, sno, emi, onChanged }: { receipts: OldReceipt[]; sno: number; emi?: string; onChanged?: () => void }) {
   const [open, setOpen] = useState<{ id: number; mode: "edit" | "cancel" } | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -44,8 +49,9 @@ export function OldReceiptFixes({ receipts, sno, onChanged }: { receipts: OldRec
       <div className="border-b border-amber-100 px-4 py-3">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-amber-800">Fix old software receipts (admin)</h2>
         <p className="text-xs text-slate-500">
-          Change a wrong amount, date, mode or receipt no., or cancel a receipt. A reason is required and saved in the activity log. The
-          balance and later payments are recalculated.
+          Change a wrong amount, date, mode or receipt no., or cancel a receipt. On the last 2 receipts the EMIs covered can change
+          too (e.g. 1 → 2 months): the later receipt and the next due date move with it. A reason is required and saved in the
+          activity log. The balance and later payments are recalculated.
         </p>
       </div>
       {done && (
@@ -60,6 +66,7 @@ export function OldReceiptFixes({ receipts, sno, onChanged }: { receipts: OldRec
               <p className="num min-w-0 flex-1 text-sm">
                 <b>#{p.installment_no}</b> · <span className="font-semibold text-emerald-700">{inr(p.paid_amount)}</span> · {dmy(p.paid_date)} ·{" "}
                 {p.payment_mode ?? "CASH"} · Rcpt {p.receipt_no != null ? rcpt(p.receipt_no, p.receipt_book) : "—"}
+                {p.im != null && p.im > 1 && ` · ${p.im} EMIs`}
               </p>
               <button
                 type="button"
@@ -76,7 +83,7 @@ export function OldReceiptFixes({ receipts, sno, onChanged }: { receipts: OldRec
                 Cancel receipt
               </button>
             </div>
-            {open?.id === p.id && open.mode === "edit" && <EditForm p={p} sno={sno} onDone={finished} />}
+            {open?.id === p.id && open.mode === "edit" && <EditForm p={p} sno={sno} emi={emi} onDone={finished} />}
             {open?.id === p.id && open.mode === "cancel" && <CancelForm p={p} sno={sno} onDone={finished} />}
           </li>
         ))}
@@ -90,8 +97,10 @@ export function OldReceiptFixes({ receipts, sno, onChanged }: { receipts: OldRec
   );
 }
 
-function EditForm({ p, sno, onDone }: { p: OldReceipt; sno: number; onDone: (m: string) => void }) {
+function EditForm({ p, sno, emi, onDone }: { p: OldReceipt; sno: number; emi?: string; onDone: (m: string) => void }) {
   const router = useRouter();
+  const imBefore = String(p.im ?? 1);
+  const [im, setIm] = useState(imBefore);
   const [f, setF] = useState<OldReceiptInput & { reason: string }>({
     paid_amount: plainMoney(p.paid_amount),
     paid_date: p.paid_date ?? "",
@@ -106,6 +115,13 @@ function EditForm({ p, sno, onDone }: { p: OldReceipt; sno: number; onDone: (m: 
   const set = (k: keyof typeof f, v: string) => setF((o) => ({ ...o, [k]: v }));
   const [oldMode] = useState(f.payment_mode); // a mode not in the list stays choosable
   const modes = (OLD_RECEIPT_MODES as readonly string[]).includes(oldMode) ? OLD_RECEIPT_MODES : [...OLD_RECEIPT_MODES, oldMode];
+  // EMIs covered changed: the amount should be that many EMIs, or the account stays short
+  const emiP = Math.round(Number(emi ?? 0) * 100);
+  const imNow = Number(im || 0);
+  const wantP = emiP * imNow;
+  const amountP = Math.round(Number(f.paid_amount || 0) * 100);
+  const imChanged = !!p.canChangeIm && im !== imBefore && imNow >= 1;
+  const imHint = imChanged && emiP > 0 && wantP !== amountP;
 
   return (
     <form
@@ -113,7 +129,7 @@ function EditForm({ p, sno, onDone }: { p: OldReceipt; sno: number; onDone: (m: 
       onSubmit={(e) => {
         e.preventDefault();
         start(async () => {
-          const res = await editOldReceipt(p.id, sno, f);
+          const res = await editOldReceipt(p.id, sno, imChanged ? { ...f, installments_covered: im } : f);
           setR(res);
           if (res.ok) {
             router.refresh();
@@ -144,7 +160,35 @@ function EditForm({ p, sno, onDone }: { p: OldReceipt; sno: number; onDone: (m: 
             <input className={input} value={f.cheque_no} onChange={(e) => set("cheque_no", e.target.value)} />
           </L>
         )}
+        {p.canChangeIm ? (
+          <L label="EMIs covered" error={err("installments_covered")}>
+            <input className={input} inputMode="numeric" maxLength={2} value={im} onChange={(e) => setIm(e.target.value.replace(/\D/g, ""))} />
+          </L>
+        ) : (
+          <div className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">EMIs covered</span>
+            <p className="num flex h-11 items-center text-base">{imBefore}</p>
+            <span className="block text-xs text-slate-500">Only the last 2 receipts can change this.</span>
+          </div>
+        )}
       </div>
+      {imChanged && (
+        <p className="text-sm text-slate-600">
+          This receipt will cover <b>{imNow}</b> EMI{imNow > 1 ? "s" : ""}{p.due_date && <> from {dmy(p.due_date)}</>}. The later receipt and the next due date
+          move with it; the balance does not change.
+        </p>
+      )}
+      {imHint && (
+        <p role="status" className="num flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>
+            {imNow} EMIs × {inr(String(emiP / 100))} = <b>{inr(String(wantP / 100))}</b>, but the amount is {inr(String(amountP / 100))}
+            {amountP < wantP ? ` — ${inr(String((wantP - amountP) / 100))} stays short (arrears).` : "."}
+          </span>
+          <button type="button" onClick={() => set("paid_amount", String(wantP / 100))} className="h-9 rounded-lg bg-white px-3 font-semibold text-blue-700 ring-1 ring-amber-300">
+            Set {inr(String(wantP / 100))}
+          </button>
+        </p>
+      )}
       <L label="Reason for the change *" error={err("reason")}>
         <input className={input} value={f.reason} onChange={(e) => set("reason", e.target.value)} placeholder="e.g. amount typed wrong in the old software" />
       </L>

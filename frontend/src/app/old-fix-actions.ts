@@ -5,6 +5,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { getStaff } from "@/lib/staff";
+import { dmy } from "@/lib/format";
 import { oldAccountSchema, oldReceiptSchema, type OldReceiptInput } from "@/lib/old-account";
 
 export type OldFixResult = { ok: true; message: string } | { ok: false; error: string; fieldErrors?: Record<string, string> };
@@ -65,7 +66,9 @@ export async function editOldReceipt(id: number, sno: number, input: OldReceiptI
   const { data, error } = await supabase.rpc("admin_edit_legacy_payment", { p_id: id, p: parsed.data, p_reason: r.data });
   if (error) return dbError(error, "Could not save the receipt.");
   refresh(sno);
-  return { ok: true, message: `Receipt updated. ${owedText((data as { owed: number }).owed)}` };
+  const d = data as { owed: number; next_receipt_moved?: { installment_no: number; due_date: { old: string | null; new: string } } | null };
+  const moved = d.next_receipt_moved ? ` Receipt #${d.next_receipt_moved.installment_no} is now due ${dmy(d.next_receipt_moved.due_date.new)}.` : "";
+  return { ok: true, message: `Receipt updated.${moved} ${owedText(d.owed)}` };
 }
 
 export async function cancelOldReceipt(id: number, sno: number, why: string): Promise<OldFixResult> {

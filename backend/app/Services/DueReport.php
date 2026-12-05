@@ -48,10 +48,10 @@ final class DueReport
         // receipts: old software (pending file) + app payments
         $rc = [];
         foreach (DB::table('legacy_payments')->where('ledger', 'pending')->whereNotNull('account_id')
-            ->get(['account_id', 'installment_no', 'paid_date', 'due_date', 'paid_amount', 'delay_days']) as $r) {
+            ->get(['account_id', 'installment_no', 'paid_date', 'due_date', 'paid_amount', 'delay_days', 'installments_covered']) as $r) {
             if (($k = $byAcct[$r->account_id] ?? null) !== null) {
                 $rc[$k][] = ['n' => (int) $r->installment_no, 'pd' => $r->paid_date, 'd' => $r->due_date, 'amt' => Money::paise($r->paid_amount),
-                    'stored' => null, 'dd' => $r->delay_days, 'ca' => null];
+                    'stored' => $r->installments_covered === null ? null : (int) $r->installments_covered, 'dd' => $r->delay_days, 'ca' => null];
             }
         }
         foreach (DB::table('payments')->get(['legacy_account_id', 'loan_id', 'installment_no', 'paid_date', 'due_date', 'paid_amount',

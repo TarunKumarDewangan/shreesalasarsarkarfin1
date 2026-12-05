@@ -14,7 +14,7 @@ final class AccountData
         'od_amount', 'od_days', 'seize_amount', 'other_amount', 'other_note', 'charges'];
 
     public const LEGACY_PAYMENT_COLUMNS = ['id', 'ledger', 'installment_no', 'due_date', 'paid_date', 'delay_days', 'payment_mode', 'cheque_no',
-        'receipt_no', 'data_flags', 'due_amount', 'paid_amount', 'balance_after', 'receipt_book'];
+        'receipt_no', 'data_flags', 'due_amount', 'paid_amount', 'balance_after', 'receipt_book', 'installments_covered'];
 
     public const ADJ_COLUMNS = ['id', 'kind', 'amount', 'entry_date', 'reason', 'new_emi', 'next_due', 'cancelled_at', 'cancel_reason', 'created_at'];
 
@@ -25,6 +25,10 @@ final class AccountData
             return null;
         }
         $r = (array) $row;
+        // MySQL can send numbers as text; the ledger adds EMIs covered up, so it must be a number
+        if (array_key_exists('installments_covered', $r) && $r['installments_covered'] !== null) {
+            $r['installments_covered'] = (int) $r['installments_covered'];
+        }
         foreach ($json as $c) {
             if (array_key_exists($c, $r) && is_string($r[$c])) {
                 $r[$c] = json_decode($r[$c], true);

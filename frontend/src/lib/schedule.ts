@@ -129,7 +129,8 @@ function monthGap(a: string, b: string): number {
  */
 export function receiptIms(sorted: PaymentRow[], emi: bigint, interval: number): number[] {
   return sorted.map((p, i) => {
-    if (p.installments_covered && p.installments_covered > 0) return p.installments_covered;
+    const set = Number(p.installments_covered ?? 0); // stored (app payments; old receipts when an admin set it)
+    if (set > 0) return set;
     const next = sorted[i + 1];
     if (p.due_date && next?.due_date) {
       const gap = monthGap(p.due_date, next.due_date);

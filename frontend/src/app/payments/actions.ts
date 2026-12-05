@@ -7,7 +7,8 @@ import { PAYMENT_MODES } from "@/lib/payment";
 const money = z.string().trim().regex(/^\d{1,9}(\.\d{1,2})?$/, { error: "Enter the amount (numbers only, up to 2 decimals)" });
 const paise = (v: string | undefined) => (v ? Math.round(Number(v) * 100) : 0);
 
-const ref = z.object({ source: z.enum(["old", "new"]), refId: z.number().int().positive() });
+// coerce: some lists send the account no. as text ("2351"), which must still open the account
+const ref = z.object({ source: z.enum(["old", "new"]), refId: z.coerce.number().int().positive() });
 
 export async function loadLedger(source: string, refId: number): Promise<{ ok: true; ledger: Ledger } | { ok: false; error: string }> {
   const parsed = ref.safeParse({ source, refId });

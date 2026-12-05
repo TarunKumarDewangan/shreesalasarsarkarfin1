@@ -126,6 +126,12 @@ function EditForm({ p, path, onDone }: { p: NewPaymentRecord; path: string; onDo
   const rest = Math.round((Number(f.paid_amount || 0) + charges - Number(parts[0].amount || 0)) * 100) / 100;
   const setPart = (i: number, k: keyof Part, v: string) => setParts((ps) => ps.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const splitParts: Part[] = [parts[0], { ...parts[1], amount: rest > 0 ? String(rest) : "" }];
+  // EMIs covered changed (e.g. 1 -> 2): the amount should be that many EMIs, or the account stays short
+  const emiP = Math.round(Number(p.due_amount ?? 0) * 100);
+  const imNow = Number(f.installments_covered || 0);
+  const wantP = emiP * imNow;
+  const amountP = Math.round(Number(f.paid_amount || 0) * 100);
+  const imHint = emiP > 0 && imNow >= 1 && f.installments_covered !== String(p.installments_covered) && wantP !== amountP;
 
   return (
     <form
@@ -194,6 +200,18 @@ function EditForm({ p, path, onDone }: { p: NewPaymentRecord; path: string; onDo
           </L>
         )}
       </div>
+
+      {imHint && (
+        <p role="status" className="num flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>
+            {imNow} EMIs × {inr(String(emiP / 100))} = <b>{inr(String(wantP / 100))}</b>, but the EMI amount is {inr(String(amountP / 100))}
+            {amountP < wantP ? ` — ${inr(String((wantP - amountP) / 100))} stays short (arrears).` : "."}
+          </span>
+          <button type="button" onClick={() => set("paid_amount", String(wantP / 100))} className="h-9 rounded-lg bg-white px-3 font-semibold text-blue-700 ring-1 ring-amber-300">
+            Set {inr(String(wantP / 100))}
+          </button>
+        </p>
+      )}
 
       {split && (
         <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-slate-200">

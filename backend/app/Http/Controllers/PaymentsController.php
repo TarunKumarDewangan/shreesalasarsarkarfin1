@@ -23,7 +23,8 @@ class PaymentsController extends Controller
         $query = AccountQueries::search(AccountQueries::pending(), mb_substr((string) $request->query('q', ''), 0, 60));
         $total = (clone $query)->count();
         $rows = $query->orderByDesc('sort_key')->offset(($page - 1) * 30)->limit(30)
-            ->get(['source', 'ref_id', 'folio', 'borrower_name', 'borrower_mobile'])->map(fn ($r) => (array) $r)->all();
+            ->get(['source', 'ref_id', 'folio', 'borrower_name', 'borrower_mobile'])
+            ->map(fn ($r) => ['ref_id' => (int) $r->ref_id] + (array) $r)->all(); // MySQL can send the union's number as text
 
         return response()->json(['rows' => $rows, 'total' => $total]);
     }

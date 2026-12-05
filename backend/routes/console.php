@@ -2,6 +2,7 @@
 
 use App\Models\User;
 use App\Services\Backup;
+use App\Services\DataStore;
 use App\Services\Notify;
 use App\Support\SiteSwitch;
 use Illuminate\Foundation\Inspiring;
@@ -38,6 +39,44 @@ Artisan::command('site:poweradmin {email}', function (string $email) {
     $u->forceFill(['is_poweradmin' => true, 'role' => 'admin', 'active' => true, 'archived_at' => null])->save();
     $this->info("{$u->email} is the power admin. Sign in at /power.");
 })->purpose('Make (or create) the power admin login');
+
+// Safe point before an update (deploy.sh runs it): a restore point (Settings → Data → Restore) plus a backup file of its own
+// in storage/app/backups (predeploy-*, the last 10 kept; the nightly backup never overwrites it). Each step goes to
+// storage/logs/deploy.log with the code version, so an update can be undone: code with rollback.sh, data with the restore point.
+Artisan::command('sss:safepoint {reason? : Why (shown on Settings → Data)}', function (?string $reason = null) {
+    $commit = function_exists('exec') && @exec('git -C '.escapeshellarg(base_path('..')).' rev-parse --short HEAD', $out) !== false
+        ? preg_replace('/[^0-9a-f]/', '', (string) ($out[0] ?? '')) : '';
+    $commit = $commit ?: 'nogit';
+    $reason = mb_substr(trim((string) $reason) ?: "Before update (code $commit)", 0, 200);
+    $point = DataStore::makePoint($reason);
+
+    $dir = storage_path('app/backups');
+    if (! is_dir($dir)) {
+        mkdir($dir, 0700, true);
+    }
+    $bytes = Backup::zip();
+    $name = 'predeploy-'.now()->format('Y-m-d-His').'-'.$commit.'.zip';
+    $pass = (string) config('services.backup.password');
+    if ($pass !== '') {
+        $bytes = Backup::encrypt($bytes, $pass);
+        $name .= '.enc';
+    }
+    if (@file_put_contents("$dir/$name", $bytes) !== strlen($bytes)) {
+        $this->error("Could not write the backup file $dir/$name. Restore point #$point was made.");
+
+        return 1;
+    }
+    $files = glob("$dir/predeploy-*") ?: [];
+    rsort($files);
+    foreach (array_slice($files, 10) as $old) {
+        @unlink($old);
+    }
+    $line = now()->format('Y-m-d H:i:s')." SAFEPOINT code=$commit restore_point=$point file=$name size=".strlen($bytes).' reason="'.$reason.'"';
+    file_put_contents(storage_path('logs/deploy.log'), $line.PHP_EOL, FILE_APPEND | LOCK_EX);
+    $this->info("Restore point #$point and backup $name saved.");
+
+    return 0;
+})->purpose('Restore point + backup file before an update (logged in storage/logs/deploy.log)');
 
 // The hosting's cron runs the scheduler every minute:  * * * * * php /path/to/artisan schedule:run
 Schedule::call(fn () => Notify::hourly())->hourly()->name('notifications')->withoutOverlapping();
